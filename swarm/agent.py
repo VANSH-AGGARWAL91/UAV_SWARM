@@ -779,23 +779,19 @@ class Agent:
         coming_down = self.mode == LOST_LINK and math.hypot(self.fc.x - self.pad[0], self.fc.y - self.pad[1]) < 8.0
         if now < self.turn and self.mode not in (RETURN, LANDING) and not coming_down:
             return self.stay(now, HOLD)
-        return self.go_home(now, self.home_speed())
+        return self.go_home(now)
 
-    def home_speed(self) -> float:
-        """For flying home all together: slowly where the ways of all drones meet."""
-        near = math.hypot(self.fc.x - self.pad[0], self.fc.y - self.pad[1]) < 60.0
-        return self.f["home_speed" if near else "cruise"]
-
-    def go_home(self, now: float, speed: float | None = None):
+    def go_home(self, now: float):
         fc = self.fc
         px, py = self.pad
         d = math.hypot(fc.x - px, fc.y - py)
         self.hold = None
         x, y, z, ff = self.past_the_others(now, px, py, 0.0, 24.0 + (self.me % 4) * 6.0)
+        speed = self.f["home_speed" if d < 60.0 else "cruise"]      # slowly where the ways of all drones meet
         if self.mesh.isolated_for(now) > 1.5:                       # nobody tells me who is below me, and the lidar only looks level
             z, speed = max(fc.z, 20.0), self.f["home_speed"]
         if (x, y) != (px, py) or d > 1.5 and not (self.mode == LANDING and d < 3.5):
-            return RETURN, x, y, z, speed or self.f["cruise"], ff if (x, y) == (fc.x, fc.y) else (0.0, 0.0), None
+            return RETURN, x, y, z, speed, ff if (x, y) == (fc.x, fc.y) else (0.0, 0.0), None
         if fc.z < 4.0 and d < 1.2:
             self.landing = True
             fc.set_mode(autopilot.LAND)
@@ -1016,11 +1012,11 @@ class Agent:
                 tau = s["tau"]
                 if self.mode == FORMATION == mode[j]:               # we fly by the same timetable
                     tau = s["formation_tau"]
-                elif share == 0.5:                                  # whoever is in front goes first, and so does one that lands
+                elif share == 0.5 and self.mode in (RETURN, LANDING) and mode[j] == RETURN:     # near the pads the one in front goes first
                     first = 1 if self.mode == LANDING else orca.right_of_way(
                         float(dx[j]), float(dy[j]), *self.said, float(ux[j]), float(uy[j]))
                     if first > 0:                                   # the other one makes room: I only help if it gets really close
-                        tau = s["front_tau"]
+                        tau, r = s["front_tau"], r - s["front_room"]
                     elif first < 0:
                         share = 1.0
                 jump = 0.3 if abs(dz[j]) < gap or mode[j] == LOST_LINK else 2.0   # still far above or below: no reason to jump aside

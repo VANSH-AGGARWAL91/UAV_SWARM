@@ -131,30 +131,34 @@ def test_two_drones_that_set_off_together_agree_who_passes_in_front(keys, k):
 
 
 def followed(keys, k):
-    """Drone 1 wants to stop 35 m further on. Four others come up behind it, some to the side, and fly on past that place."""
+    """Drone 1 flies home. 5, 9, 13 and 17 come up behind it at the same height, some to the side, to pads further on."""
     r = np.random.default_rng(k)
-    a, places = r.uniform(0, 2 * math.pi), [(0.0, 0.0)]
-    c, n, cruise = math.cos(a), math.sin(a), float(r.choice([5.0, 8.0]))
+    a, places = math.radians(r.uniform(-35, 35)), [(0.0, 0.0)]
+    c, n = math.cos(a), math.sin(a)
     while len(places) < 5:
         p = (-r.uniform(4, 18), r.uniform(-9, 9))
         if min(math.dist(p, q) for q in places) > 6:
             places.append(p)
-    s = sky.Sky(keys, [(-150 + (f - 40) * c - side * n, 250 + (f - 40) * n + side * c, 45) for f, side in places], k)
-    s.fly(1)
+    px, py = sky.Config(n=17).pad(1)
+    where = [(500.0 + 20 * i, 500.0, 0.0) for i in range(17)]       # the others are only there because of their numbers
+    where[::4] = [(px + (f - 40) * c - side * n, py + (f - 40) * n + side * c, 30.0) for f, side in places]
+    s = sky.Sky(keys, where, k)
     for d in s.d:
-        way = 35.0 if d.me == 1 else 100.0
-        d.f, d.t_prev = {**d.f, "cruise": cruise}, s.t
-        d.on_order({"op": "drone", "ids": [d.me], "cmd": "goto", "x": d.fc.x + way * c, "y": d.fc.y + way * n, "alt": 45.0}, 1)
-    goal, past = (s.d[0].fc.x + 35 * c, s.d[0].fc.y + 35 * n), []
-    s.fly(20, until=lambda: past.append((s.d[0].fc.true[0] - goal[0]) * c + (s.d[0].fc.true[1] - goal[1]) * n))
+        d.fc.armed = d in s.d[::4]
+    s.fly(1)
+    for d in s.d[::4]:
+        d.t_prev = s.t
+        d.on_order({"op": "drone", "ids": [d.me], "cmd": "return"}, 1)
+    past = []
+    s.fly(40, until=lambda: past.append((s.d[0].fc.true[0] - px) * c + (s.d[0].fc.true[1] - py) * n if s.d[0].fc.armed else 0.0))
     return s, max(past)
 
 
-# when both made half of the room, the ones behind pushed it on past its goal by 35, 27, 22 and 20 m
-@pytest.mark.parametrize("k", [13, 19, 17, 22])
-def test_a_drone_can_stop_at_its_goal_while_others_come_up_behind(keys, k):
+# when both made half of the room, the ones behind pushed it 43, 42 and 36 m past its pad, or came as close as 2.0 and 2.3 m
+@pytest.mark.parametrize("k", [67, 6, 84, 24, 70])
+def test_a_drone_can_stop_over_its_pad_while_others_come_up_behind(keys, k):
     s, past = followed(keys, k)
-    assert past < 12.0 and s.closest > 3.0
+    assert past < 6.0 and s.closest > 3.3
 
 
 def test_two_drones_without_radio_only_see_each_other_by_lidar(keys):
