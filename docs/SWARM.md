@@ -358,7 +358,7 @@ No near misses and no collisions in any test of this chapter. In the version bef
 |---|---|
 | Control page: every button, narrow and wide windows, error messages of the browser | Everything worked, no errors |
 | Installation on an empty copy | Under two minutes, then five drones flew a circle |
-| Gazebo with 50 drones | 33 position updates per second. The picture is within 9 cm of the true positions. Graphics card 26 % busy. Measured before the last changes to the drones' program, which do not concern Gazebo |
+| Gazebo with 50 drones, measured twice, the second time with the published version | 33 and 45 position updates per second. The picture is within 9 and 21 cm of the true positions. Graphics card 26 and 29 % busy. Gazebo needs about 0.9 GB of memory |
 
 **Not tested:** other computers, Windows 10, more than 50 drones, flights over many hours. The Gazebo installation was not repeated on an empty copy. Only its fixed list of packages and the checksum of the installer were checked.
 
