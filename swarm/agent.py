@@ -1023,8 +1023,9 @@ class Agent:
                         tau = s["front_tau"]
                     elif first < 0:
                         share = 1.0
+                jump = 0.3 if abs(dz[j]) < gap or mode[j] == LOST_LINK else 2.0   # still far above or below: no reason to jump aside
                 soft.append(orca.drone_line(px, py, fc.vx, fc.vy, float(x[j]), float(y[j]), float(ux[j]), float(uy[j]),
-                                            r, tau, 0.3, share))
+                                            r, tau, jump, share))
             column = (d < 2 * s["radius"] + 0.6) & (np.abs(dz) < gap + 2.5)
             if vz < 0 and (column & (dz < -0.5)).any():
                 vz = 0.0

@@ -252,6 +252,16 @@ def test_head_on_the_higher_number_turns_away(keys):
     assert turns[30, 2.0] < 2 * turns[7, 2.0]                        # slowly there is time enough to sort it out together
 
 
+def test_no_jump_aside_while_the_other_one_is_still_far_above(keys):
+    push = {}
+    for above in (3.0, 6.0):
+        a = drone(keys, x=-150.0, y=250.0)
+        meets(a, 9, 0.5, 0.0, 0.0, ag.LANDING)
+        a.mesh.tab[9]["z"], a.mesh.tab[9]["vz"] = round((a.fc.z + above) * 10), -180
+        push[above] = math.hypot(*a.avoid(0.0, 0.0, 0.0, a.fc.z, T)[:2])
+    assert push[3.0] > 3.5 and 0.5 < push[6.0] < 2.5
+
+
 def test_a_fast_oncoming_drone_counts_more_than_ten_companions(keys):
     a = drone(keys, me=30, x=-150.0, y=250.0)
     a.fc.vx = 8.0
