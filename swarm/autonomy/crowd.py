@@ -30,25 +30,32 @@ def _to_segment(c: np.ndarray, ax, ay, bx, by) -> np.ndarray:
     return np.hypot(c[:, 0] - ax - t * dx, c[:, 1] - ay - t * dy)
 
 
+def travel_heights(a: np.ndarray, b: np.ndarray, c: np.ndarray, prefer: np.ndarray, floor: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The best way "vertical at a, across, vertical at b" past the drones c, for many ways at once: a and b are (m, 3), prefer and
+    floor (m,). Returns (cost, height) of each, the cost is infinite where there is no way."""
+    h = np.concatenate([np.stack([prefer, a[:, 2], b[:, 2]], axis=1), np.broadcast_to(HEIGHTS, (len(a), len(HEIGHTS)))], axis=1)
+    x, y, z = c[None, :, 0], c[None, :, 1], c[:, 2]
+    ax, ay, bx, by = a[:, :1], a[:, 1:2], b[:, :1], b[:, 1:2]
+    dx, dy = bx - ax, by - ay
+    t = np.clip(((x - ax) * dx + (y - ay) * dy) / np.maximum(dx * dx + dy * dy, 1e-6), 0.0, 1.0)
+    beside = np.hypot(x - ax - t * dx, y - ay - t * dy)[:, None] < SIDE
+    at_a, at_b = np.hypot(x - ax, y - ay)[:, None] < COLUMN, np.hypot(x - bx, y - by)[:, None] < COLUMN
+    k, az, bz = h[:, :, None], a[:, 2, None, None], b[:, 2, None, None]
+    bad = beside & (np.abs(z - k) < LEVEL)
+    bad |= at_a & (k > az + 0.5) & (z > az + 0.5) & (z < k + STACK)
+    bad |= at_a & (k < az - 0.5) & (z < az - 0.5) & (z > k - STACK)
+    bad |= at_b & (bz > k + 0.5) & (z > k + 0.5) & (z < bz + LEVEL)
+    bad |= at_b & (bz < k - 0.5) & (z < k - 0.5) & (z > bz - LEVEL)
+    cost = np.abs(h - a[:, 2:]) + np.abs(h - b[:, 2:]) + 2.0 * np.abs(h - prefer[:, None]) + 2.0 * np.maximum(15.0 - h, 0.0)
+    cost[bad.any(axis=2) | (h < np.maximum(floor, 5.0)[:, None])] = np.inf
+    row, best = np.arange(len(a)), cost.argmin(axis=1)
+    return cost[row, best] + 0.3 * np.hypot(dx, dy)[:, 0], h[row, best]
+
+
 def travel_height(a, b, c: np.ndarray, prefer: float, floor: float = 0.0) -> tuple[float, float] | None:
-    """(cost, height) of the best way "vertical at a, across, vertical at b" past the drones c, or None if there is none."""
-    h = np.concatenate([[prefer, a[2], b[2]], HEIGHTS])
-    h = h[h >= max(floor, 5.0)][:, None]
-    if not len(h):
-        return None
-    z = c[:, 2]
-    at_a, at_b = np.hypot(c[:, 0] - a[0], c[:, 1] - a[1]) < COLUMN, np.hypot(c[:, 0] - b[0], c[:, 1] - b[1]) < COLUMN
-    bad = (_to_segment(c, a[0], a[1], b[0], b[1]) < SIDE) & (np.abs(z - h) < LEVEL)
-    bad |= at_a & (h > a[2] + 0.5) & (z > a[2] + 0.5) & (z < h + STACK)
-    bad |= at_a & (h < a[2] - 0.5) & (z < a[2] - 0.5) & (z > h - STACK)
-    bad |= at_b & (b[2] > h + 0.5) & (z > h + 0.5) & (z < b[2] + LEVEL)
-    bad |= at_b & (b[2] < h - 0.5) & (z < h - 0.5) & (z > b[2] - LEVEL)
-    h = h[~bad.any(axis=1), 0]
-    if not len(h):
-        return None
-    cost = np.abs(h - a[2]) + np.abs(h - b[2]) + 2.0 * np.abs(h - prefer) + 2.0 * np.maximum(15.0 - h, 0.0)
-    k = int(np.argmin(cost))
-    return float(cost[k]) + math.hypot(b[0] - a[0], b[1] - a[1]) * 0.3, float(h[k])
+    """(cost, height) of the best way from a to b, or None if there is none."""
+    cost, h = travel_heights(np.array([a], float), np.array([b], float), c, np.array([prefer], float), np.array([floor], float))
+    return (float(cost[0]), float(h[0])) if np.isfinite(cost[0]) else None
 
 
 def _first_leg(a, b, c: np.ndarray, h: float) -> tuple[float, float, float]:
@@ -100,14 +107,12 @@ class WayThrough:
         free = np.hypot(px[:, None] - c[:, 0], py[:, None] - c[:, 1]).min(axis=1) > COLUMN + 0.7
         px, py = px[free], py[free]
         length = np.hypot(px - a[0], py - a[1]) + 0.5 * np.hypot(px - b[0], py - b[1])
-        found, cost = None, math.inf
-        for k in np.argsort(length)[:100]:
-            p = (float(px[k]), float(py[k]))
-            f = floor(*p)
-            out = travel_height(a, (*p, a[2]), c, a[2], max(fa, f))
-            if out is None or out[0] >= cost:
-                continue
-            on = travel_height((*p, out[1]), b, c, prefer, max(low, f))
-            if on and out[0] + on[0] < cost:
-                found, cost = (p, out[1]), out[0] + on[0]
-        return found
+        near = np.argsort(length)[:100]
+        if not len(near):
+            return None
+        there = np.stack([px[near], py[near], np.full(len(near), a[2])], axis=1)
+        ground = np.array([floor(x, y) for x, y, _ in there.tolist()], float)
+        out, there[:, 2] = travel_heights(np.tile(np.array(a, float), (len(near), 1)), there, c, there[:, 2], np.maximum(ground, fa))
+        on, _ = travel_heights(there, np.tile(np.array(b, float), (len(near), 1)), c, np.full(len(near), float(prefer)), np.maximum(ground, low))
+        k = int(np.argmin(out + on))
+        return ((float(there[k, 0]), float(there[k, 1])), float(there[k, 2])) if np.isfinite(out[k] + on[k]) else None

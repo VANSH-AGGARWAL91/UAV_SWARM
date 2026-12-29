@@ -43,8 +43,11 @@ FENCE_RADIUS 1500
 FENCE_ACTION 1
 
 # --- battery: about 16 minutes of hover. The companion flies home in good time; at 10 % the autopilot lands by itself
+# No limit by voltage here: under load it would be passed at about 35 %, and ArduPilot then refuses the next start until
+# the battery is changed. On a real drone set limits that fit the real battery.
 BATT_MONITOR 4
 BATT_CAPACITY 9000
+BATT_LOW_VOLT 0
 BATT_CRT_MAH 900
 BATT_FS_CRT_ACT 1
 SIM_BATT_CAP_AH 9

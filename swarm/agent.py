@@ -36,7 +36,7 @@ ON_BREAK = {BOOT, INIT, READY, ARMING, TAKEOFF, RETURN, LANDING}      # away fro
 F_ARMED, F_AIRBORNE, F_HEALTHY, F_LEADER, F_JAMMED, F_AVOIDING = 1, 2, 4, 8, 16, 32
 APP_CBBA = 1
 UNI_REPORT, UNI_ACK = 1, 2
-LOST_LINK_ALT = 70.0        # a drone that is alone travels at 70, 75, ... 95 m, above the usual traffic
+LOST_LINK_ALT = 70.0        # a drone that is alone travels at 70, 75, ... 95 m, above the usual traffic, the lowest first
 
 _SW = struct.Struct("<HBHIHBBhhhhhHIHBB")
 MAP_CELL = struct.Struct("<HBB")          # cell, height / 2 m (0 = clear), version
@@ -109,6 +109,7 @@ class Agent:
         self.near_obstacle = 99.0
         self.near_drone = 99.0
         self.avoiding = False
+        self.ordered: tuple[float, float] | None = None      # the speed I ask my autopilot for, smoothed
         self.evidence: dict[int, tuple[int, float]] = {}
         self.misses: dict[int, int] = {}
         self.map_out: deque = deque()
@@ -117,10 +118,12 @@ class Agent:
         self.path_goal = None
         self.leg = 0                         # progress along the path of the current task
         self.t_leg = 0.0
-        self.regroup = (0.0, 0.0)
+        self.regroup: tuple[float, float] | None = None
+        self.heard_at: tuple[float, float, float] | None = None      # my place when I last heard anybody
+        self.layer = me % 6
         self.t_alone = -99.0                 # last time I was on the ground and heard nobody
         self.away: dict[int, float] = {}
-        self.above_traffic = False
+        self.above_traffic = self.sinking = False
         self.epoch_seen = (-1, -1)
         self.start_off = (0.0, 0.0, 0.0)
         self.through = crowd.WayThrough()
@@ -135,6 +138,8 @@ class Agent:
         self.fault: str | None = None
         self.mission_done_t: float | None = None
         self.need_swap = False
+        self.t_init = 0.0
+        self.turn: float | None = None        # when my row may leave, once the whole swarm is on its way home
 
     # =========================================================================================
     # callbacks from the mesh
@@ -147,7 +152,10 @@ class Agent:
         fc, r = self.fc, np.zeros(1, REC)
         flags = (F_ARMED * fc.armed) | (F_AIRBORNE * fc.airborne) | (F_LEADER * (self.sw.leader == self.me))
         flags |= (F_HEALTHY * self.healthy(now)) | (F_JAMMED * (self.mesh.jam_since is not None)) | (F_AVOIDING * self.avoiding)
-        for k, v, scale in (("x", fc.x, 10), ("y", fc.y, 10), ("z", fc.z, 10), ("vx", fc.vx, 100), ("vy", fc.vy, 100), ("vz", fc.vz, 100)):
+        vx, vy = fc.vx, fc.vy
+        if self.ordered:                                            # this is old news when the others use it, so say what I am
+            vx, vy = (vx + self.ordered[0]) / 2, (vy + self.ordered[1]) / 2          # about to do and not only what I do now
+        for k, v, scale in (("x", fc.x, 10), ("y", fc.y, 10), ("z", fc.z, 10), ("vx", vx, 100), ("vy", vy, 100), ("vz", fc.vz, 100)):
             r[k] = max(-32768, min(32767, round(v * scale)))
         r["hdg"], r["batt"], r["mode"], r["flags"] = int(fc.yaw / 360 * 256) & 255, max(0, min(fc.batt, 100)), self.mode, flags
         t = self.cbba.current() if self.goal["kind"] == "survey" and self.mode in (TRANSIT, TASK, RELAYING) else None
@@ -202,7 +210,7 @@ class Agent:
         op = body.get("op")
         if op == "goal":
             self.goal, self.goal_seq, self.goal_t = body, seq, self.t_prev
-            self.override, self.hold, self.path_goal, self.mission_done_t = None, None, None, None
+            self.override, self.hold, self.path_goal, self.mission_done_t, self.turn = None, None, None, None, None
             if body["kind"] not in ("idle", "return", "land"):
                 self.landing = False
             self.map.zones = {}
@@ -307,7 +315,9 @@ class Agent:
             if near is not None and math.hypot(near[0] + near[2] * dt - cx, near[1] + near[3] * dt - cy) < 3.0:
                 old.remove(near)
                 x, y, vx, vy, seen = near
-                ex, ey = cx - x - vx * dt, cy - y - vy * dt         # alpha-beta filter
+                if seen == 1:                                       # the second sighting gives the speed ...
+                    vx, vy = (cx - x) / dt, (cy - y) / dt
+                ex, ey = cx - x - vx * dt, cy - y - vy * dt         # ... and an alpha-beta filter smooths the rest
                 self.tracks.append((cx - 0.4 * ex, cy - 0.4 * ey, vx + 0.35 * ex / dt, vy + 0.35 * ey / dt, seen + 1))
             else:
                 self.tracks.append((cx, cy, 0.0, 0.0, 1))
@@ -414,7 +424,7 @@ class Agent:
             sw.goal, sw.leg, sw.members = self.goal_seq, 0, b""
             sw.x, sw.y = float(c[0]), float(c[1])
             sw.shape, sw.z = formation.SHAPES.index(g["shape"]), g["alt"]
-            sw.spacing = max(g["spacing"], formation.MIN_SPACING.get(g["shape"], 5.0))
+            sw.spacing = max(g["spacing"], formation.MIN_SPACING.get(g["shape"], formation.CLOSEST))
             sw.heading = self.leg_heading(sw, route, g)
             self.change_t = now - 9
             self.away.clear()
@@ -439,6 +449,9 @@ class Agent:
         # advance the reference point once the formation has settled
         order = {int(i): k for k, i in enumerate(ids)}
         idx = [order[m] for m in sw.members if m in order]
+        if not idx:                                                 # all of them are away for a fresh battery
+            sw.vx = sw.vy = 0.0
+            return
         off = self.offsets()
         way = self.way_ahead(route, off)
         if now >= self.t_height:
@@ -545,7 +558,8 @@ class Agent:
             members[slot] = int(ids[k])
         far = float(np.linalg.norm(pos - (off[goal] + (sw.x, sw.y, sw.z)), axis=1).max())
         sw.members, sw.epoch = bytes(members), (sw.epoch + 1) & 0xFFFF
-        sw.t0, sw.dur = now, min(max(far / 4.5, 3.0), 40.0)
+        # the straight ways do not cross as long as everybody keeps to the timetable: so make it one that a drone can fly
+        sw.t0, sw.dur = now, min(max(far / 4.5, math.sqrt(6.0 * far / self.f["glide_accel"]), 3.0), 40.0)
         self.change_t = None
 
     def offsets(self) -> np.ndarray:
@@ -596,8 +610,8 @@ class Agent:
         return k in ("takeoff", "formation", "survey")
 
     def fly(self, now: float, dt: float) -> None:
-        fc = self.fc
-        self.avoiding = False
+        fc, last = self.fc, self.ordered
+        self.avoiding, self.ordered = False, None
         if not fc.online:
             self.mode = BOOT
             return
@@ -632,6 +646,8 @@ class Agent:
         vx, vy = self.steer(x, y, z, speed, ff, now)
         vz = max(-self.f["descend"], min(self.f["climb"], 1.1 * (z - fc.z)))
         vx, vy, vz = self.avoid(vx, vy, vz, z, now)
+        lx, ly = last or (vx, vy)
+        self.ordered = (lx + vx) / 2, (ly + vy) / 2                 # smoothed, or two drones answer each other's every whim
         v = math.hypot(vx, vy)
         if yaw is None:
             yaw = math.degrees(math.atan2(vx, vy)) if v > 1.5 else fc.yaw
@@ -659,6 +675,11 @@ class Agent:
         if self.override and self.override["cmd"] == "low_battery" and not self.need_swap:
             self.override = None                                    # fresh battery: back to work
         if not fc.prearm_ok:
+            if self.mode != INIT:
+                self.t_init = now
+            elif now - self.t_init > 90.0 and fc.refusal:           # far longer than normal: say why
+                self.t_init = now
+                self.log(f"cannot start: {fc.refusal}", "warn")
             self.mode = INIT
             return
         self.mode = READY
@@ -688,21 +709,21 @@ class Agent:
         if (self.mesh.ages(now)[0] > self.cfg.safety["ground_timeout"] and not self.landing
                 and self.goal["kind"] not in ("return", "land", "idle") and not (self.override and self.override["cmd"] in ("return", "land", "ground_lost"))):
             self.log(f"no contact with the ground station for {self.cfg.safety['ground_timeout']:.0f} s, returning to the pads", "warn")
-            self.override = {"cmd": "ground_lost"}                  # until the operator gives a new order
+            self.override, self.turn = {"cmd": "ground_lost"}, None  # until the operator gives a new order
         if self.landing and not (self.override and self.override["cmd"] == "land") and self.goal["kind"] != "land":
             return self.go_home(now)
         lost = self.mesh.isolated_for(now)
+        if lost < 0.5 or self.heard_at is None:
+            self.heard_at = fc.x, fc.y, fc.z
         if lost > 4.0:
             if self.mode in (RETURN, LANDING) and math.hypot(fc.x - self.pad[0], fc.y - self.pad[1]) < 8.0:
                 return self.go_home(now)                            # coming down on my own pad: just finish that
             return self.lost_link(now, lost)
-        if self.mode != LOST_LINK:
-            x, y, *_ = self.others(now)
-            if len(x):
-                self.regroup = (float(np.mean(x)), float(np.mean(y)))
         if self.override:
             cmd = self.override["cmd"]
-            if cmd in ("return", "ground_lost"):
+            if cmd == "ground_lost":
+                return self.everybody_home(now)
+            if cmd == "return":
                 return self.go_home(now)
             if cmd == "land":
                 return self.land_here(now)
@@ -718,14 +739,14 @@ class Agent:
             if self.mission_done_t is not None and self.goal.get("after") == "return":
                 relay = self.mode == RELAYING
                 if now - self.mission_done_t > (25.0 if relay else 2.0) or not relay:
-                    return self.go_home(now)
+                    return self.everybody_home(now)
             return self.work(now)
         if k == "takeoff":
             return HOLD, self.hold_xy()[0], self.hold_xy()[1], self.goal["alt"], 3.0, still, 0.0
         if k == "land":
             return self.land_here(now)
         if k in ("return", "idle"):
-            return self.go_home(now)
+            return self.everybody_home(now)
         return self.stay(now, HOLD)
 
     def hold_xy(self) -> tuple[float, float]:
@@ -747,14 +768,32 @@ class Agent:
         there = np.stack([ox[still], oy[still], oz[still]], axis=1)
         return (*self.through.next_point(now, (fc.x, fc.y, fc.z), (x, y, z), there, prefer, self.map.lowest_free), ff)
 
-    def go_home(self, now: float):
+    def everybody_home(self, now: float):
+        """The whole swarm goes home, one row after the other: only a few may cross the sky over the pads at the same time.
+        Whoever waits keeps the place, and those on their way fly around the ones who wait."""
+        if self.turn is None:
+            before_me = int((self.others(now)[-1] < self.me).sum())
+            self.turn, self.hold = now + self.f["home_gap"] * (before_me // self.cfg.pads["cols"]), None
+        coming_down = self.mode == LOST_LINK and math.hypot(self.fc.x - self.pad[0], self.fc.y - self.pad[1]) < 8.0
+        if now < self.turn and self.mode not in (RETURN, LANDING) and not coming_down:
+            return self.stay(now, HOLD)
+        return self.go_home(now, self.home_speed())
+
+    def home_speed(self) -> float:
+        """For flying home all together: slowly where the ways of all drones meet."""
+        near = math.hypot(self.fc.x - self.pad[0], self.fc.y - self.pad[1]) < 60.0
+        return self.f["home_speed" if near else "cruise"]
+
+    def go_home(self, now: float, speed: float | None = None):
         fc = self.fc
         px, py = self.pad
         d = math.hypot(fc.x - px, fc.y - py)
         self.hold = None
         x, y, z, ff = self.past_the_others(now, px, py, 0.0, 24.0 + (self.me % 4) * 6.0)
+        if self.mesh.isolated_for(now) > 1.5:                       # nobody tells me who is below me, and the lidar only looks level
+            z, speed = max(fc.z, 20.0), self.f["home_speed"]
         if (x, y) != (px, py) or d > 1.5 and not (self.mode == LANDING and d < 3.5):
-            return RETURN, x, y, z, self.f["cruise"], ff if (x, y) == (fc.x, fc.y) else (0.0, 0.0), None
+            return RETURN, x, y, z, speed or self.f["cruise"], ff if (x, y) == (fc.x, fc.y) else (0.0, 0.0), None
         if fc.z < 4.0 and d < 1.2:
             self.landing = True
             fc.set_mode(autopilot.LAND)
@@ -782,27 +821,48 @@ class Agent:
     def lost_link(self, now: float, lost: float):
         """Nobody can hear me. Finish what is safe to finish, look for the swarm, then go home above all traffic.
 
-        Everybody uses a height of their own, because the whole swarm may be in the same situation at the same time.
+        Slowly, because now only my lidar shows me other drones, and it sees them no further than about 25 m.
+        The whole swarm may be in the same situation at the same time. So there are layers, and the lowest one leaves first:
+        then nobody has to come down through others who are still travelling.
         """
-        alt = LOST_LINK_ALT + self.me % 6 * 5.0
         if self.mode != LOST_LINK:
             self.log("lost contact with the swarm", "bad")
-            self.hold, self.above_traffic = None, False
+            self.hold, self.turn, self.above_traffic, self.sinking = None, None, False, False
+            self.layer, self.regroup = self.last_look(now - lost)
+        alt = LOST_LINK_ALT + 5.0 * self.layer
         if lost < 12.0:
             return self.stay(now, LOST_LINK)
         if not self.above_traffic:                                  # straight up first, then travel above everyone else
             self.above_traffic = self.fc.z > alt - 3.0
             return self.stay(now, LOST_LINK, alt)
-        if lost < 32.0 and self.mesh.jam_since is None:             # out of range, not jammed: go to where the others were
-            return LOST_LINK, self.regroup[0], self.regroup[1], alt, self.f["cruise"], (0.0, 0.0), None
+        if lost < 32.0 + self.f["home_gap"] * self.layer:
+            if self.regroup and self.mesh.jam_since is None:        # out of range, not jammed: go to where the others were
+                return LOST_LINK, *self.regroup, alt, self.f["home_speed"], (0.0, 0.0), None
+            return self.stay(now, LOST_LINK, alt)
         px, py = self.pad
         d = math.hypot(self.fc.x - px, self.fc.y - py)
-        if d > 1.5 and self.fc.z > 30.0 or d > 6.0:
-            return LOST_LINK, px, py, alt if d > 8 else 40.0, self.f["cruise"], (0.0, 0.0), None
+        self.sinking = self.sinking or d < 8.0
+        if d > 1.5 and self.fc.z > 30.0 or d > 6.0:                 # pushed away while coming down: back, but never up again
+            return LOST_LINK, px, py, 40.0 if d < 8.0 else self.fc.z if self.sinking else alt, self.f["home_speed"], (0.0, 0.0), None
         if self.fc.z < 4.0:
             self.landing = True
             self.fc.set_mode(autopilot.LAND)
         return LOST_LINK, px, py, max(self.fc.z - 4.0, 0.0), 2.0, (0.0, 0.0), 0.0
+
+    def last_look(self, when: float):
+        """What I knew of the others when the radio went silent: which layer is mine, and where to look for them.
+
+        Everybody works this out alone and comes to the same answer: the number decides, but whoever was above somebody stays
+        above. If somebody was close by, I am not out of range, and looking for them would only bring everybody to one place.
+        """
+        x, y, z, *_, ids = self.others(when)
+        (mx, my, mz), layer = self.heard_at, {}
+        seen = sorted([(mz, self.me, mx, my), *zip(z.tolist(), ids.tolist(), x.tolist(), y.tolist())])
+        for zi, i, xi, yi in seen:
+            below = [layer[j] for zj, j, xj, yj in seen if j in layer and zi - zj > 2.0 and math.hypot(xi - xj, yi - yj) < 4.0]
+            layer[i] = max([i % 6, *(k + 1 for k in below)])
+        far = len(x) > 0 and float(np.hypot(x - mx, y - my).min()) > 80.0
+        return min(layer[self.me], 8), (float(np.mean(x)), float(np.mean(y))) if far else None
 
     def in_formation(self, now: float):
         sw, fc = self.sw, self.fc
@@ -817,7 +877,8 @@ class Agent:
         ox, oy, oz = self.offsets()[sw.members.index(self.me)]
         dur = max(sw.t0 + sw.dur - self.t_shift, 2.0)
         u = min(max((now - self.t_shift) / dur, 0.0), 1.0)
-        s, ds = u * u * (3 - 2 * u), (6 * u * (1 - u) / dur if u < 1.0 else 0.0)
+        soon = min(max((now + 0.6 - self.t_shift) / dur, 0.0), 1.0)  # a drone needs a moment to follow, so the speed comes early
+        s, ds = u * u * (3 - 2 * u), 6 * soon * (1 - soon) / dur
         sx, sy, sz = self.start_off
         x, y = rx + sx + (ox - sx) * s, ry + sy + (oy - sy) * s
         z = sz + (sw.z + oz - sz) * s
@@ -921,10 +982,12 @@ class Agent:
             d = math.hypot(wx, wy)
             if 0.05 < d < 25.0:
                 hard.append(orca.obstacle_line(wx / d, wy / d, d, 3.0, s["obstacle_tau"], self.f["accel"]))
-        for tx, ty, tvx, tvy, seen in self.tracks:                  # moving, but silent: it will not make room for me
-            if seen >= 3 and math.hypot(tvx, tvy) > 1.0:
-                soft.append(orca.drone_line(px, py, fc.vx, fc.vy, tx, ty, tvx, tvy, 2 * s["radius"], s["tau"], 0.3, 1.0))
-        x, y, z, ux, uy, uz, age, mode, _ = self.others(now)
+        late = min(now - self.t_track, 0.5)
+        for tx, ty, tvx, tvy, seen in self.tracks:                  # moving, but silent: perhaps it will not make room for me
+            if seen >= 3 and math.hypot(tvx, tvy) > 1.0:            # ... and if it does, head-on we both keep to the right
+                soft.append(orca.drone_line(px, py, fc.vx, fc.vy, tx + tvx * late, ty + tvy * late, tvx, tvy,
+                                            2 * s["radius"], s["tau"], 0.3, 1.0, right=0.3))
+        x, y, z, ux, uy, uz, age, mode, ids = self.others(now)
         self.near_drone = 99.0
         if len(x):
             dx, dy, dz = x - px, y - py, z - pz
@@ -935,11 +998,22 @@ class Agent:
             mine = pz + vz * ahead
             mine = np.minimum(mine, max(z_goal, pz)) if vz > 0 else np.maximum(mine, min(z_goal, pz))
             sel = np.nonzero((d < s["neighbour_range"]) & (np.abs(z + uz * ahead - mine) < gap).any(axis=0))[0]
-            for j in sel[np.argsort(d[sel])][:10]:
+            wx, wy = ux - fc.vx, uy - fc.vy
+            t = np.maximum(-(dx * wx + dy * wy) / np.maximum(wx * wx + wy * wy, 0.01), 0.0)      # when we would be closest ...
+            miss = np.hypot(dx + wx * t, dy + wy * t)                                            # ... and how close
+            fast = wx * wx + wy * wy > 6.0 ** 2
+            t = np.minimum(t, s["tau"])
+            soon = np.hypot(dx + wx * t, dy + wy * t)
+            for j in sel[np.argsort(soon[sel])][:10]:               # the ten that come closest within the next seconds
                 r = 2 * s["radius"] + min(0.6 * float(age[j]), 1.5)
-                blind = mode[j] in (LOST_LINK, FAULT, LANDING) or mode[j] == TAKEOFF and z[j] < 7.0      # will not make room for me
+                share = 0.5                                         # each makes half of the room
+                if mode[j] in (LOST_LINK, FAULT, LANDING) or mode[j] == TAKEOFF and z[j] < 7.0:
+                    share = 1.0                                     # this one will not make room for me
+                elif fast[j] and t[j] > 1.5 and miss[j] < 0.5 * r:  # head-on we might both dodge to the same side ...
+                    share = 0.75 if self.me > ids[j] else 0.25      # ... so the higher number decides while there is time
+                tau = s["formation_tau"] if self.mode == FORMATION == mode[j] else s["tau"]        # we fly by the same timetable
                 soft.append(orca.drone_line(px, py, fc.vx, fc.vy, float(x[j]), float(y[j]), float(ux[j]), float(uy[j]),
-                                            r, s["tau"], 0.3, 1.0 if blind else 0.5))
+                                            r, tau, 0.3, share))
             column = (d < 2 * s["radius"] + 0.6) & (np.abs(dz) < gap + 2.5)
             if vz < 0 and (column & (dz < -0.5)).any():
                 vz = 0.0
@@ -948,7 +1022,8 @@ class Agent:
         if soft or hard:
             j = 0.12                                                # a little noise breaks perfect symmetry
             want = (vx + self.rng.uniform(-j, j), vy + self.rng.uniform(-j, j))
-            nx, ny = orca.solve(hard, soft, want, self.f["max_speed"])
+            limit = min(self.f["max_speed"], max(4.0, math.hypot(vx, vy) + 1.0))   # whoever flees at full speed endangers the next one
+            nx, ny = orca.solve(hard, soft, want, limit)
             self.avoiding = math.hypot(nx - vx, ny - vy) > 1.2
             vx, vy = nx, ny
         return vx, vy, vz

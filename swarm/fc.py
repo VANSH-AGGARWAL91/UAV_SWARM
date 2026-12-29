@@ -38,6 +38,8 @@ class Autopilot:
         self.fmode = -1
         self.landed = 0                     # 1 on ground, 2 in air
         self.prearm_ok = False
+        self.refusal = ""                   # why the autopilot does not want to start, in its own words
+        self.pack = 12.6                    # voltage at which the present battery was put in (simulation only)
         self.batt, self.volt, self.amp = 100, 0.0, 0.0
         self.sats = 0
         self.t_heartbeat = self.t_position = self.t_request = self.t_sent_hb = -1e9
@@ -88,6 +90,8 @@ class Autopilot:
             self.prearm_ok = bool(m.onboard_control_sensors_health & PREARM_OK)
         elif k == "EXTENDED_SYS_STATE":
             self.landed = m.landed_state
+        elif k == "STATUSTEXT" and m.text.startswith("PreArm: "):
+            self.refusal = m.text[8:]
         elif k == "GPS_RAW_INT":
             self.sats = m.satellites_visible
         elif k == "SIM_STATE":
@@ -141,3 +145,10 @@ class Autopilot:
 
     def set_param(self, name: str, value: float) -> None:
         self.mav.param_set_send(self.me, 1, name.encode(), float(value), mavlink.MAV_PARAM_TYPE_REAL32)
+
+    def new_battery(self) -> None:
+        """Simulation only: put in a full battery. The simulator fills its battery whenever it is told another voltage.
+        ArduPilot's count of the used charge has to be set back as well. The count alone would leave the old battery inside."""
+        self.pack = 12.59 if self.pack == 12.6 else 12.6
+        self.set_param("SIM_BATT_VOLTAGE", self.pack)
+        self.command(42651, 1, 100)

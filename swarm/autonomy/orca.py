@@ -18,10 +18,11 @@ EPS = 1e-5
 Line = tuple[float, float, float, float]
 
 
-def drone_line(px, py, vx, vy, ox, oy, ovx, ovy, radius, tau, dt=0.2, share=0.5) -> Line:
+def drone_line(px, py, vx, vy, ox, oy, ovx, ovy, radius, tau, dt=0.2, share=0.5, right=0.0) -> Line:
     """ORCA half-plane induced by a drone at (ox, oy) moving at (ovx, ovy).
 
     share = 0.5 when the other drone runs the same rule, 1.0 when it cannot be trusted to react.
+    right > 0: turn right, unless I already pass on the left by more than this part of the radius.
     """
     rx, ry = ox - px, oy - py
     wx0, wy0 = vx - ovx, vy - ovy
@@ -39,7 +40,7 @@ def drone_line(px, py, vx, vy, ox, oy, ovx, ovy, radius, tau, dt=0.2, share=0.5)
             ux, uy = k * nx, k * ny
         else:                                           # closest point is on one of the legs
             leg = math.sqrt(dist2 - r2)
-            if rx * wy - ry * wx > 0.0:
+            if rx * wy - ry * wx > right * radius * math.hypot(wx0, wy0):
                 dx, dy = (rx * leg - ry * radius) / dist2, (rx * radius + ry * leg) / dist2
             else:
                 dx, dy = -(rx * leg + ry * radius) / dist2, -(-rx * radius + ry * leg) / dist2

@@ -116,7 +116,7 @@ function headline(s) {
   if (g.kind === 'formation') return `Formation: ${g.shape}${s.formation ? `, ${s.formation.members.length} drones` : ''}`;
   if (g.kind === 'takeoff') return up < s.drones.length ? 'Taking off' : `Holding at ${g.alt} m`;
   if (g.kind === 'hold') return 'Holding position';
-  if (g.kind === 'return') return up ? 'Returning to the pads' : 'Everyone is on the ground';
+  if (g.kind === 'return') return up ? `Returning to the pads row by row, ${up} still in the air` : 'Everyone is on the ground';
   if (g.kind === 'land') return up ? 'Landing' : 'Landed';
   return ready < s.drones.length ? `Drones are checking their sensors: ${ready} of ${s.drones.length} ready` : 'All drones are ready for take-off';
 }

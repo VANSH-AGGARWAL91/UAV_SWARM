@@ -1,5 +1,6 @@
 """Decisions one drone takes on its own: battery, landing, lost radio, lost ground station. No autopilot needed."""
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -19,7 +20,7 @@ class FakeFC:
     def __init__(self, x=0.0, y=0.0, z=30.0, batt=90, armed=True):
         self.x, self.y, self.z, self.batt, self.armed = x, y, z, batt, armed
         self.vx = self.vy = self.vz = self.yaw = self.roll = self.pitch = 0.0
-        self.fmode, self.prearm_ok, self.online, self.modes = autopilot.GUIDED, True, True, []
+        self.fmode, self.prearm_ok, self.online, self.modes, self.refusal = autopilot.GUIDED, True, True, [], ""
 
     airborne = property(lambda s: s.armed and s.z > 1.0)
 
@@ -65,6 +66,27 @@ def test_empty_battery_goes_home_and_stays_down_until_swapped(keys):
     a.fc.batt = 100
     a.on_ground(T + 30)
     assert a.override is None and a.wants_flight(T + 30)
+
+
+def test_a_battery_change_puts_a_full_battery_into_the_simulator():
+    fc, sent = autopilot.Autopilot.__new__(autopilot.Autopilot), []
+    fc.me = 1
+    fc.mav = SimpleNamespace(param_set_send=lambda *a: sent.append((a[2], a[3])), command_long_send=lambda *a: sent.append(a[2:6]))
+    fc.reset()
+    for _ in range(3):
+        fc.new_battery()
+    volts = [12.6] + [v for name, v in sent[::2] if name == b"SIM_BATT_VOLTAGE"]
+    assert len(volts) == 4 and all(a != b and b > 12.5 for a, b in zip(volts, volts[1:]))      # it only reacts to a change
+    assert sent[1::2] == [(42651, 0, 1, 100)] * 3
+
+
+def test_a_drone_that_cannot_start_says_why(keys):
+    a = drone(keys, z=0.0, armed=False)
+    a.fc.prearm_ok, a.fc.refusal = False, "Compass not healthy"
+    for s in range(120):
+        a.on_ground(T + s)
+        assert a.mode == ag.INIT and bool(a.events) == (s > 90)      # not during a normal start
+    assert [e[2] for e in a.events] == ["cannot start: Compass not healthy"]
 
 
 def test_drones_do_not_all_leave_for_a_new_battery_at_once(keys):
@@ -119,24 +141,27 @@ def test_swarm_comes_home_when_the_ground_station_is_silent(keys):
     assert a.wants_flight(T + limit + 6)
 
 
-def test_lone_drones_climb_first_and_each_has_its_own_height(keys):
-    heights = []
+def test_lone_drones_climb_first_and_the_lowest_goes_home_first(keys):
+    leaves = {}
     for i in range(1, 7):
         a = drone(keys, me=i, x=200.0, y=0.0, z=40.0)
         goal(a)
         a.mesh.last_heard = T
-        a.mesh.tab["t"][0] = cs(T + 40)
+        a.mesh.tab["t"][0] = cs(T + 80)
         mode, x, y, z, *_ = a.decide(T + 6, 0.1)
         assert mode == ag.LOST_LINK and abs(x - 200) < 1 and z == 40.0             # wait a moment on the spot
         a.mode = ag.LOST_LINK
         mode, x, y, z, *_ = a.decide(T + 14, 0.1)
         assert abs(x - 200) < 1 and z >= ag.LOST_LINK_ALT                          # then straight up
         a.fc.z = z
-        a.decide(T + 39.9, 0.1)                                                    # notices that it is high enough
-        mode, x, y, z, *_ = a.decide(T + 40, 0.1)
-        assert (x, y) == a.pad and z >= ag.LOST_LINK_ALT                           # then home
-        heights.append(z)
-    assert len(set(heights)) == 6 and max(heights) < 120 and min(np.diff(sorted(heights))) >= 5
+        for t in range(15, 90):
+            mode, x, y, z, *_ = a.decide(T + t, 0.1)
+            if (x, y) == a.pad:                                                    # then home
+                break
+        leaves[z] = t
+    heights = sorted(leaves)
+    assert len(heights) == 6 and ag.LOST_LINK_ALT <= heights[0] and heights[-1] < 120 and min(np.diff(heights)) >= 5
+    assert min(np.diff([leaves[z] for z in heights])) >= 8
 
 
 def test_a_jammed_drone_does_not_look_for_the_others(keys):
@@ -149,7 +174,18 @@ def test_a_jammed_drone_does_not_look_for_the_others(keys):
     a.mesh.jam_since = None
     assert a.decide(T + 20, 0.1)[1:3] == (300.0, 300.0)
     a.mesh.jam_since = T
-    assert a.decide(T + 20, 0.1)[1:3] == a.pad
+    assert a.decide(T + 20, 0.1)[1:3] == (200.0, 0.0)
+    assert a.decide(T + 80, 0.1)[1:3] == a.pad
+
+
+def test_nobody_looks_for_a_swarm_that_was_close_by(keys):
+    for x, there in ((210.0, False), (320.0, True)):
+        a = drone(keys, x=200.0, y=0.0, z=40.0)
+        b = drone(keys, me=8, x=x, y=0.0, z=40.0)
+        a.decide(T, 0.1)
+        a.mesh.tab[8] = np.frombuffer(b.record(T), ag.REC)[0]
+        a.mesh.tab["id"][8], a.mesh.tab["t"][8] = 8, cs(T)
+        assert (a.last_look(T)[1] is not None) == there
 
 
 def test_landing_on_the_own_pad_is_finished_without_radio(keys):
@@ -178,6 +214,66 @@ def test_a_drone_that_came_home_without_radio_stays_down_until_it_hears_the_swar
     a.mesh.last_heard = T + 45
     a.on_ground(T + 45.5)
     assert a.mode == ag.ARMING and "arm" in a.fc.modes
+
+
+def test_without_radio_the_way_home_is_level_and_slow(keys):
+    a = drone(keys, x=100.0, y=50.0, z=40.0, batt=15)                # an empty battery does not wait for the radio
+    goal(a)
+    a.mesh.last_heard = T - 2
+    mode, x, y, z, speed, *_ = a.decide(T, 0.1)                      # the lidar looks neither up nor down
+    assert mode == ag.RETURN and (x, y) == a.pad and z == 40.0 and speed == a.f["home_speed"]
+    a.fc.x, a.fc.y = a.pad[0] + 1.0, a.pad[1]
+    mode, x, y, z, *_ = a.decide(T, 0.1)
+    assert mode == ag.LANDING and z < 40.0
+
+
+# ---- making room for others ------------------------------------------------------------------------
+def meets(a, i, x, y, vx, mode=ag.TRANSIT):
+    """Drone a has just heard that drone i flies at the same height, x metres ahead of it and y to its left."""
+    r = a.mesh.tab[i]
+    r["id"], r["t"], r["flags"], r["mode"] = i, cs(T), ag.F_AIRBORNE, mode
+    r["x"], r["y"], r["z"], r["vx"] = round((a.fc.x + x) * 10), round((a.fc.y + y) * 10), round(a.fc.z * 10), round(vx * 100)
+
+
+def sideways(a, vx):
+    """How fast it turns away if it wants to fly straight on at vx."""
+    return abs(a.avoid(vx, 0.0, 0.0, a.fc.z, T)[1])
+
+
+def test_head_on_the_higher_number_turns_away(keys):
+    turns = {}
+    for me, other in ((7, 30), (30, 7)):
+        for vx in (8.0, 2.0):
+            a = drone(keys, me=me, x=-150.0, y=250.0)
+            a.fc.vx = vx
+            meets(a, other, 3.0 * 2 * vx, 0.3, -vx)                  # they would meet in 3 s
+            turns[me, vx] = sideways(a, vx)
+    assert turns[30, 8.0] > 3 * turns[7, 8.0]
+    assert turns[30, 2.0] < 2 * turns[7, 2.0]                        # slowly there is time enough to sort it out together
+
+
+def test_a_fast_oncoming_drone_counts_more_than_ten_companions(keys):
+    a = drone(keys, me=30, x=-150.0, y=250.0)
+    a.fc.vx = 8.0
+    for i in range(1, 12):                                           # they fly along on both sides, 9 m away and more
+        meets(a, i, 5.0 * (i // 2) - 12, 9.0 if i % 2 else -9.0, 8.0)
+    assert sideways(a, 8.0) < 0.3
+    meets(a, 12, 45.0, 0.3, -8.0)
+    assert sideways(a, 8.0) > 0.6
+
+
+def test_a_drone_announces_what_it_is_about_to_do(keys):
+    a = drone(keys, x=-150.0, y=250.0)
+    a.mode, a.fc.vx = ag.HOLD, 2.0
+    goal(a)
+    a.on_order({"op": "drone", "cmd": "goto", "ids": [7], "x": 0.0, "y": 250.0, "alt": 30.0}, 2)
+    says = lambda: np.frombuffer(a.record(T), ag.REC)[0]["vx"] / 100
+    assert says() == 2.0
+    a.fly(T, 0.1)
+    assert a.fc.v[0] > 7 and says() == pytest.approx((2.0 + a.fc.v[0]) / 2, abs=0.01)
+    a.fc.fmode, a.landing = autopilot.LAND, True                     # now the autopilot decides, not the last order
+    a.fly(T, 0.1)
+    assert says() == 2.0
 
 
 # ---- leading a formation ---------------------------------------------------------------------------
@@ -214,6 +310,38 @@ def drive(a, seconds):
         a.lead(t, 0.1)
         path.append((a.sw.x, a.sw.y, a.sw.z))
     return np.array(path)
+
+
+@pytest.mark.parametrize("shape, ordered, flown", [("grid", 5.0, 6.0), ("grid", 9.0, 9.0), ("sphere", 6.0, 7.0)])
+def test_there_is_always_room_to_change_places(keys, shape, ordered, flown):
+    a = leader(keys, shape=shape)
+    a.goal, a.goal_seq = {**a.goal, "spacing": ordered}, a.goal_seq + 1
+    a.lead(T + 0.1, 0.1)
+    assert a.sw.spacing == flown
+
+
+def test_the_timetable_of_a_formation_change_can_be_flown(keys):
+    for shape in ag.formation.SHAPES:
+        a = leader(keys, shape="circle")
+        a.goal, a.goal_seq = {**a.goal, "shape": shape, "alt": 14.0}, a.goal_seq + 1
+        t = a.mesh.tab[1:21]
+        was = np.stack([t["x"], t["y"]], axis=1) / 10.0
+        a.lead(T + 0.1, 0.1)
+        to = a.offsets()[:, :2] + (a.sw.x, a.sw.y)
+        far = max(math.dist(was[i - 1], to[k]) for k, i in enumerate(a.sw.members))
+        assert 6 * far / a.sw.dur ** 2 < 1.6 and 1.5 * far / a.sw.dur < 7.0      # strongest braking, highest speed
+
+
+def test_a_formation_whose_drones_are_all_away_for_a_battery_waits_for_them(keys):
+    a = leader(keys, n=3)
+    for i in (1, 2, 3):
+        a.mesh.tab[i]["mode"] = ag.RETURN
+    q = a.mesh.tab[9]                                                # somebody new is there before they are back
+    q["id"], q["t"], q["mode"], q["flags"], q["z"] = 9, cs(T), ag.HOLD, ag.F_AIRBORNE, 140
+    a.lead(T + 0.1, 0.1)
+    assert (a.sw.vx, a.sw.vy) == (0.0, 0.0) and 9 not in a.sw.members
+    a.lead(T + 1.9, 0.1)
+    assert 9 in a.sw.members
 
 
 def test_formation_keeps_the_ordered_height_over_open_ground(keys):

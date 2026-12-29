@@ -18,7 +18,7 @@ from aiohttp import WSMsgType, web
 
 from .agent import APP_CBBA, CAN_WORK, F_AIRBORNE, F_ARMED, F_AVOIDING, F_JAMMED, MAP_CELL, MODES, UNI_ACK, UNI_REPORT, SwarmState
 from .autonomy.cbba import KIND_NAMES, NONE, RELAY, SURVEY, VISIT, Cbba
-from .autonomy.formation import SHAPES, slots
+from .autonomy.formation import CLOSEST, SHAPES, slots
 from .autonomy.planner import AirspaceMap, popup_key, popup_task, survey_tasks
 from .config import GCS_ID, PORT_GCS, PORT_LAUNCH, PORT_SIMCTL, PORT_WORLD, ROOT, TRUTH, Config, callsign, now, udp_socket
 from .mesh.node import REC, MeshNode
@@ -224,7 +224,7 @@ class Station:
             if m["shape"] not in SHAPES:
                 raise ValueError("unknown shape")
             route = [[round(float(x), 1), round(float(y), 1)] for x, y in m.get("route", [])][:20]
-            self.set_goal({"kind": "formation", "shape": m["shape"], "spacing": float(np.clip(m.get("spacing", 7), 5, 20)),
+            self.set_goal({"kind": "formation", "shape": m["shape"], "spacing": float(np.clip(m.get("spacing", 7), CLOSEST, 20)),
                            "alt": float(np.clip(m.get("alt", 40), 12, 100)), "route": route, "heading": m.get("heading"),
                            "speed": float(np.clip(m.get("speed", f["formation_speed"]), 1, 8)), "loop": bool(m.get("loop"))}, t)
             self.log(f"formation: {m['shape']}", "cmd")

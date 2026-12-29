@@ -2,8 +2,9 @@
 
 Slots are assigned by minimising the sum of squared distances (Hungarian algorithm). Turpin, Michael and Kumar,
 "CAPT: Concurrent assignment and planning of trajectories for multiple robots" (IJRR 2014) show that synchronised
-straight-line motion under that assignment does not cross when start and goal spacing is large enough; ORCA covers
-the cases outside that guarantee. When a drone drops out, the shape is rebuilt for n-1 and assigned again.
+straight-line motion under that assignment does not cross when start and goal spacing is large enough: more than
+2 sqrt(2) times the radius, which is 5.7 m here. ORCA covers the cases outside that guarantee. When a drone drops out,
+the shape is rebuilt for n-1 and assigned again.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import math
 import numpy as np
 
 SHAPES = ["grid", "line", "vee", "wedge", "circle", "star", "cross", "sphere"]
+CLOSEST = 6.0                       # m between two places: with less, the ways to new places come too close to each other
 MIN_SPACING = {"sphere": 7.0}       # drones above each other need more room than drones side by side
 
 

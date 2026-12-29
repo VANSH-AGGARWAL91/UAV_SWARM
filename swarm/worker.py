@@ -114,7 +114,7 @@ class Worker:
         fc = self.fcs[i]
         if fc.online and not fc.armed and (fc.batt < 60 or self.agents[i].need_swap):
             if t - self.pad_since.setdefault(i, t) > self.cfg.sim["battery_swap_s"]:
-                fc.command(42651, 1, 100)
+                fc.new_battery()
                 self.agents[i].log("battery swapped", "good")
                 del self.pad_since[i]
         else:
