@@ -59,6 +59,20 @@ def drone_line(px, py, vx, vy, ox, oy, ovx, ovy, radius, tau, dt=0.2, share=0.5,
     return vx + share * ux, vy + share * uy, dx, dy
 
 
+def right_of_way(dx, dy, vx, vy, ovx, ovy) -> int:
+    """Who goes first, me or the drone that is (dx, dy) away from me? 1 = me, -1 = the other one, 0 = nobody: both make room.
+
+    As in traffic: on nearly the same course the one in front goes first. Without this rule a drone cannot stop at its
+    goal while others come up from behind, because half of the room has to come from it. Both drones have to use the
+    speeds that were announced, or they come to different answers.
+    """
+    me, other = math.hypot(vx, vy), math.hypot(ovx, ovy)
+    if me < 1.0 or other < 1.0 or vx * ovx + vy * ovy < 0.5 * me * other:       # one of us stands, or our courses differ by
+        return 0                                                                # more than 60 degrees
+    far = 0.34 * math.hypot(dx, dy)                     # clearly in front or behind, not beside me
+    return int(dx * vx + dy * vy < -far * me) - int(dx * ovx + dy * ovy > far * other)
+
+
 def obstacle_line(nx, ny, distance, standoff, tau, accel) -> Line:
     """Limit speed along the unit vector (nx, ny) that points at an obstacle `distance` metres away."""
     gap = distance - standoff

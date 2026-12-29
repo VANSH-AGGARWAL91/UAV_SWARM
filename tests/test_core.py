@@ -124,6 +124,18 @@ def test_zone_and_detected_cells_block():
     assert m.line_free(0, 0, 200, 0, 60)
 
 
+def test_right_of_way():
+    first = orca.right_of_way
+    assert first(-10, 0, 5, 0, 6, 0) == 1 and first(10, 0, 6, 0, 5, 0) == -1        # the one in front goes first
+    assert first(-10, 0, 0.5, 0, 5, 0) == 0 == first(10, 0, 5, 0, 0.5, 0)            # one that stands may just be setting off
+    assert first(0, 8, 5, 0, 5, 0) == 0                                             # side by side
+    assert first(10, 10, 5, 0, 0, -5) == 0 and first(20, 0, 5, 0, -5, 0) == 0       # crossing, head-on
+    r = np.random.default_rng(1)
+    for _ in range(2000):                                                           # both always come to the same answer
+        dx, dy, vx, vy, ox, oy = r.uniform(-8, 8, 6)
+        assert first(dx, dy, vx, vy, ox, oy) == -first(-dx, -dy, ox, oy, vx, vy)
+
+
 def test_obstacle_maps_agree_whatever_order_updates_arrive_in():
     a, b, c = (AirspaceMap(CFG.site["bounds"], [], 5.5) for _ in range(3))
     cell = a.cell_of(100, 0)

@@ -35,6 +35,7 @@ reserve_spread = 24      # ... plus up to this much, different for every drone, 
 radius = 2.0             # protected radius per drone (two drones aim to stay > 2 x radius apart)
 tau = 3.5                # ORCA time horizon, s
 formation_tau = 1.5      # ... between two drones that fly the same formation: their common timetable keeps them apart already
+front_tau = 1.0          # ... for a drone that has priority, because it lands or because the other one comes up from behind
 neighbour_range = 55.0   # two drones at cruise speed cover this distance to each other in 3.5 s (tau)
 layer_gap = 4.5          # vertical distance at which two drones ignore each other
 layers = 4               # survey drones spread over this many heights, 5 m apart

@@ -110,6 +110,7 @@ class Agent:
         self.near_drone = 99.0
         self.avoiding = False
         self.ordered: tuple[float, float] | None = None      # the speed I ask my autopilot for, smoothed
+        self.said = 0.0, 0.0                                 # the speed I announced last
         self.evidence: dict[int, tuple[int, float]] = {}
         self.misses: dict[int, int] = {}
         self.map_out: deque = deque()
@@ -155,6 +156,7 @@ class Agent:
         vx, vy = fc.vx, fc.vy
         if self.ordered:                                            # this is old news when the others use it, so say what I am
             vx, vy = (vx + self.ordered[0]) / 2, (vy + self.ordered[1]) / 2          # about to do and not only what I do now
+        self.said = vx, vy
         for k, v, scale in (("x", fc.x, 10), ("y", fc.y, 10), ("z", fc.z, 10), ("vx", vx, 100), ("vy", vy, 100), ("vz", fc.vz, 100)):
             r[k] = max(-32768, min(32767, round(v * scale)))
         r["hdg"], r["batt"], r["mode"], r["flags"] = int(fc.yaw / 360 * 256) & 255, max(0, min(fc.batt, 100)), self.mode, flags
@@ -1011,7 +1013,16 @@ class Agent:
                     share = 1.0                                     # this one will not make room for me
                 elif fast[j] and t[j] > 1.5 and miss[j] < 0.5 * r:  # head-on we might both dodge to the same side ...
                     share = 0.75 if self.me > ids[j] else 0.25      # ... so the higher number decides while there is time
-                tau = s["formation_tau"] if self.mode == FORMATION == mode[j] else s["tau"]        # we fly by the same timetable
+                tau = s["tau"]
+                if self.mode == FORMATION == mode[j]:               # we fly by the same timetable
+                    tau = s["formation_tau"]
+                elif share == 0.5:                                  # whoever is in front goes first, and so does one that lands
+                    first = 1 if self.mode == LANDING else orca.right_of_way(
+                        float(dx[j]), float(dy[j]), *self.said, float(ux[j]), float(uy[j]))
+                    if first > 0:                                   # the other one makes room: I only help if it gets really close
+                        tau = s["front_tau"]
+                    elif first < 0:
+                        share = 1.0
                 soft.append(orca.drone_line(px, py, fc.vx, fc.vy, float(x[j]), float(y[j]), float(ux[j]), float(uy[j]),
                                             r, tau, 0.3, share))
             column = (d < 2 * s["radius"] + 0.6) & (np.abs(dz) < gap + 2.5)
