@@ -105,7 +105,7 @@ The drones need 45 to 80 seconds until GPS and position estimate are good, exact
 
 ### 2.4 The demo
 
-*Run the demo* shows everything in about five and a half minutes: take-off, vee, circle and sphere, loss of the leader, area survey, loss of three drones, an unmapped obstacle, loss of a relay, a jammer, an intruder, the end of the survey and the flight home. Any order you give yourself ends the demo at once.
+*Run the demo* shows everything in about six minutes: take-off, vee, circle and sphere, loss of the leader, area survey, loss of three drones, an unmapped obstacle, loss of a relay, a jammer, an intruder, the end of the survey and the flight home. Any order you give yourself ends the demo at once.
 
 ### 2.5 If something does not work
 
@@ -310,7 +310,7 @@ The control page answers only to programs on the same computer. Commands from ot
 * **The control page** was operated by a program that clicked every button and checked the effect.
 * **Installation** on an empty copy of the project, up to five drones in formation.
 
-All results below are from 29 December 2026. After the flights in 5.2 and 5.3 only one thing was added: a drone whose program keeps failing is handed over to its autopilot. No program failed in those flights, so this could not have changed them. It was tested in a flight of its own, the last line of the table in 5.3. The laptop: AMD Ryzen 7 5800H, 16 GB memory, NVIDIA RTX 3060 Laptop, Windows 11.
+All results below are from 29 December 2026. After most of these flights one thing was added: a drone whose program keeps failing is handed over to its autopilot. It was tested in a flight of its own (last line of the table in 5.3), and the complete demo with 50 drones was flown again with the published version. The laptop: AMD Ryzen 7 5800H, 16 GB memory, NVIDIA RTX 3060 Laptop, Windows 11.
 
 ### 5.2 Fifty drones
 
@@ -318,9 +318,9 @@ All results below are from 29 December 2026. After the flights in 5.2 and 5.3 on
 |---|---|
 | Start | All ready after 48 s |
 | Take-off | All 50 in the air 13 s after the order |
-| **Complete demo** (335 s): four formations, leader lost, survey with 82 tasks, three more drones lost, unknown obstacle, relay lost, jammer, intruder | **0 near misses, 0 collisions**, closest pair 2.82 m. Survey complete after 112 s. All 46 remaining drones landed on their own pads |
+| **Complete demo**, flown twice (335 and 364 s), the second time with the published version: four formations, leader lost, survey of 320 × 220 m, three more drones lost, unknown obstacle, relay lost, jammer, intruder | **0 near misses and 0 collisions** both times. Closest pair 2.82 and 2.99 m. Survey complete after 112 and 137 s. All 46 remaining drones landed on their own pads, the second time at most 7 cm off |
 | New leader | 5 s after the motors of the old one were cut |
-| Jammed channel | Whole swarm on another channel 2 s after the jammer was switched on |
+| Jammed channel | Whole swarm on another channel 1 to 2 s after the jammer was switched on |
 | **Everybody changes the battery** out of a dense grid (7 m), ten drones every 20 s | 50 of 50 landed, the slowest after 41 s. 50 of 50 back in place, the slowest after 87 s. Lowest battery 16 %, closest pair 4.30 m, **0 near misses** |
 | Load of the laptop with all 50 flying | 28 % of the processor, counting everything that was running. All autopilots together 0.8 threads and 340 MB, all other programs of the swarm 1.1 threads and 330 MB |
 | Software errors, late control loops | 0 and 0 |

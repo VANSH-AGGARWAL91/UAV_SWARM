@@ -14,7 +14,7 @@ cd UAV_SWARM
 .\start.bat
 ```
 
-The first start downloads about 200 MB. Then the control page opens at `http://localhost:8088`. After about a minute the drones are ready. Press **Run the demo** for a tour of five and a half minutes, or give your own orders. Closing the black window ends everything.
+The first start downloads about 200 MB. Then the control page opens at `http://localhost:8088`. After about a minute the drones are ready. Press **Run the demo** for a tour of about six minutes, or give your own orders. Closing the black window ends everything.
 
 | Option | Effect |
 |---|---|
