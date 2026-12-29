@@ -1,0 +1,10 @@
+[workspace]
+channels = ['conda-forge']
+name = "gazebo"
+platforms = ['win-64']
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+gz-jetty = ">=1.0.0,<2"
