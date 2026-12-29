@@ -262,6 +262,16 @@ def test_no_jump_aside_while_the_other_one_is_still_far_above(keys):
     assert push[3.0] > 3.5 and 0.5 < push[6.0] < 2.5
 
 
+def test_a_landing_drone_only_moves_aside_if_the_other_one_cannot_brake_any_more(keys):
+    push = {}
+    for speed in (3.0, 8.0):
+        a = drone(keys, x=-150.0, y=250.0)
+        a.mode = ag.LANDING
+        meets(a, 9, -12.0, 1.0, speed, ag.RETURN)
+        push[speed] = math.hypot(*a.avoid(0.0, 0.0, -1.0, 0.0, T)[:2])
+    assert push[3.0] < 0.3 and push[8.0] > 0.6
+
+
 def test_a_fast_oncoming_drone_counts_more_than_ten_companions(keys):
     a = drone(keys, me=30, x=-150.0, y=250.0)
     a.fc.vx = 8.0

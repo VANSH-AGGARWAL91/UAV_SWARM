@@ -1015,7 +1015,9 @@ class Agent:
                 elif share == 0.5 and self.mode in (RETURN, LANDING) and mode[j] == RETURN:     # near the pads the one in front goes first
                     first = 1 if self.mode == LANDING else orca.right_of_way(
                         float(dx[j]), float(dy[j]), *self.said, float(ux[j]), float(uy[j]))
-                    if first > 0:                                   # the other one makes room: I only help if it gets really close
+                    close = max(-float(dx[j] * wx[j] + dy[j] * wy[j]) / max(float(d[j]), 0.1), 0.0)    # m/s
+                    if first > 0 and d[j] - r > close * (0.5 + close / (2.0 * self.f["accel"])):
+                        # the other one can still brake and makes room: I only help if it gets really close
                         tau, r = s["front_tau"], r - s["front_room"]
                     elif first < 0:
                         share = 1.0
