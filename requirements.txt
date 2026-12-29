@@ -1,0 +1,6 @@
+# The versions this project was tested with (Python 3.12, Windows 11)
+numpy==2.5.5
+cryptography==51.0.1
+pymavlink==2.4.50
+aiohttp==3.14.5
+pytest==9.2.0

@@ -1,0 +1,73 @@
+# Swarm configuration. Everything here can be changed without touching code.
+
+[swarm]
+drones = 50              # 1..62 (node 0 is the ground station)
+workers = 4              # OS processes hosting the onboard agents; each drone is still an isolated agent
+web_port = 8088
+
+[site]                   # ArduPilot's standard test field
+lat = -35.363261
+lon = 149.165230
+alt = 584.0
+bounds = [-300.0, -350.0, 700.0, 650.0]   # xmin, ymin, xmax, ymax in metres (east, north) from the pads
+gcs = [-35.0, 0.0, 6.0]                   # ground-station antenna: east, north, height
+
+[pads]
+cols = 10
+spacing = 5.0
+
+[flight]
+cruise = 8.0             # m/s between tasks
+max_speed = 10.0
+survey_speed = 6.0
+formation_speed = 5.0
+climb = 2.5
+descend = 1.8
+accel = 3.5              # planning acceleration, below what the autopilot can do
+min_battery_takeoff = 40 # percent
+reserve_battery = 22     # percent at which a drone returns by itself, plus the way home ...
+reserve_spread = 24      # ... plus up to this much, different for every drone, so that they do not all leave at once
+
+[safety]
+radius = 2.0             # protected radius per drone (two drones aim to stay > 2 x radius apart)
+tau = 3.5                # ORCA time horizon, s
+neighbour_range = 35.0
+layer_gap = 4.5          # vertical distance at which two drones ignore each other
+layers = 4               # survey drones spread over this many heights, 5 m apart
+obstacle_radius = 4.0    # stand-off from anything the lidar sees
+obstacle_tau = 1.6
+ground_timeout = 120.0   # s without news from the ground station after which the whole swarm flies home by itself
+
+[lidar]
+beams = 180
+range = 40.0
+noise = 0.03
+
+[camera]
+half_fov_deg = 32.0
+p_detect = 0.6           # per look, twice a second
+
+[radio]                  # scaled-down link budget so multi-hop routing matters on a 1 km site
+tx_dbm = 10.0
+antenna_dbi = 4.0        # tx + rx gain
+path_loss_exp = 2.6
+path_loss_1m = 40.0
+shadow_sigma = 1.5
+building_loss = 16.0
+noise_dbm = -95.0
+snr50 = 5.0              # SNR with 50 % frame loss
+snr_width = 1.1
+channels = 5
+phy_mbps = 12.0
+
+[mesh]
+beacon_hz = 5.0
+neighbour_timeout = 1.2  # s without a beacon before a link is declared dead
+dead_after = 6.0         # s without news before a drone is declared lost
+leader_timeout = 2.0
+relay_spacing = 150.0    # planned distance between relay drones
+relay_redundancy = 2
+
+[sim]
+crash_on_collision = true
+battery_swap_s = 20.0    # time on the pad for a fresh battery

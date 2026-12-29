@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swarm control</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='%231d5fa8'%3E%3Ccircle cx='8' cy='8' r='5'/%3E%3Ccircle cx='24' cy='8' r='5'/%3E%3Ccircle cx='8' cy='24' r='5'/%3E%3Ccircle cx='24' cy='24' r='5'/%3E%3C/g%3E%3Cpath d='M8 8l16 16M24 8L8 24' stroke='%2316283c' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<script type="importmap">{"imports": {"three": "/vendor/three.module.js"}}</script>
+</head>
+<body>
+
+<header id="top">
+  <h1>Swarm control</h1>
+  <p id="headline" aria-live="polite">Connecting to the ground station</p>
+  <dl id="figures">
+    <div><dt>In the air</dt><dd id="f-air">0</dd></div>
+    <div><dt>In radio contact</dt><dd id="f-link">0</dd></div>
+    <div><dt>Leader</dt><dd id="f-lead">none</dd></div>
+    <div><dt>Channel</dt><dd id="f-chan">1</dd></div>
+    <div title="Smallest true distance between any two drones right now, measured by the simulator"><dt>Closest pair</dt><dd id="f-sep">no data</dd></div>
+    <div id="refused"><dt>Messages refused</dt><dd id="f-rej">0</dd></div>
+  </dl>
+  <button id="demo" class="strong">Run the demo</button>
+</header>
+
+<aside id="orders" aria-label="Orders">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-orders" aria-controls="pane-orders" aria-selected="true">Orders</button>
+    <button role="tab" id="tab-tests" aria-controls="pane-tests" aria-selected="false">Failure tests</button>
+  </div>
+
+  <div id="pane-orders" role="tabpanel" aria-labelledby="tab-orders">
+    <div class="pair">
+      <button class="order" data-order="takeoff">Take off</button>
+      <button class="order" data-order="hold" title="Every drone stops and hovers where it is">Hold</button>
+      <button class="order" data-order="return">Return to pads</button>
+      <button class="order" data-order="land" data-confirm="Really land?" title="Every drone lands where it is now, not on its pad">Land here</button>
+    </div>
+
+    <section>
+      <h2>Formation</h2>
+      <div id="shapes" role="group" aria-label="Shape"></div>
+      <div class="row">
+        <label>Spacing <span><input id="spacing" type="number" min="5" max="20" step="1" value="7"> m</span></label>
+        <label>Height <span><input id="height" type="number" min="12" max="100" step="5" value="40"> m</span></label>
+      </div>
+      <button id="route">Draw a route</button>
+    </section>
+
+    <section>
+      <h2>Survey</h2>
+      <button id="area" class="order" data-order="survey">Mark an area</button>
+      <div id="plan" hidden>
+        <p id="plan-text"></p>
+        <div class="row"><button id="plan-go" class="strong">Start survey</button><button id="plan-no">Discard</button></div>
+      </div>
+      <div class="row">
+        <button id="point">Add a point</button>
+        <button id="zone">No-fly zone</button>
+      </div>
+      <button id="zone-clear" hidden>Remove no-fly zones</button>
+    </section>
+  </div>
+
+  <div id="pane-tests" role="tabpanel" aria-labelledby="tab-tests" hidden>
+    <p class="note">These act on the simulated world, not on the swarm. Select drones first, or a random one is used.</p>
+    <section>
+      <h2>Drones</h2>
+      <button data-test="kill">Cut the motors</button>
+      <button data-test="radio">Fail the radio</button>
+      <button data-test="radio-on" hidden>Restore all radios</button>
+      <button data-test="battery">Drain the battery</button>
+      <button data-test="leader">Lose the leader</button>
+      <button data-test="replace" hidden>Send replacements</button>
+    </section>
+    <section>
+      <h2>Surroundings</h2>
+      <button data-test="jam">Jam the channel</button>
+      <button data-test="jam-off" hidden>Switch jammers off</button>
+      <button data-test="rogue">Intruder transmitter</button>
+      <button data-test="obstacle">Unknown obstacle</button>
+      <button data-test="obstacle-off" hidden>Remove placed obstacles</button>
+      <label class="wide">Wind <span><input id="wind" type="range" min="0" max="12" step="1" value="0"><output id="wind-out">0 m/s</output></span></label>
+    </section>
+  </div>
+</aside>
+
+<main id="map" aria-label="Map of the swarm">
+  <div id="labels" aria-hidden="true"></div>
+  <div id="caption" hidden><span id="caption-step"></span><span id="caption-text" aria-live="polite"></span></div>
+  <div id="hint" hidden></div>
+  <div id="tip" hidden></div>
+  <div id="views" role="group" aria-label="View">
+    <button data-view="oblique" aria-pressed="true">Angled</button>
+    <button data-view="top" aria-pressed="false">From above</button>
+    <button data-toggle="follow" aria-pressed="false">Follow swarm</button>
+    <button data-toggle="names" aria-pressed="false">Names</button>
+    <button data-toggle="links" aria-pressed="false">All radio links</button>
+    <button data-toggle="truth" aria-pressed="false" title="Shows what the drones do not know: hidden obstacles, targets and true positions">Reveal hidden objects</button>
+    <button id="gazebo" hidden title="Shows the same flight in the Gazebo simulator, in a window of its own">Open Gazebo</button>
+  </div>
+  <ul id="legend">
+    <li><i style="--c:var(--ink)"></i>idle or in formation</li>
+    <li><i style="--c:var(--blue)"></i>on a task</li>
+    <li><i style="--c:var(--magenta)"></i>radio relay</li>
+    <li><i style="--c:var(--amber)"></i>coming home</li>
+    <li><i class="x"></i>no contact</li>
+    <li><i class="l"></i>route to the ground station</li>
+  </ul>
+</main>
+
+<aside id="side">
+  <section id="detail" aria-label="Selected drone"></section>
+  <section id="log-box">
+    <h2>Log</h2>
+    <ol id="log"></ol>
+  </section>
+</aside>
+
+<section id="bay" aria-label="All drones"></section>
+
+<div id="offline" hidden>
+  <p><strong>No connection to the ground station.</strong> Trying again. If this stays, start the simulation with start.bat.</p>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

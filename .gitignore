@@ -1,0 +1,15 @@
+# created by setup.ps1
+.venv/
+sitl/ardupilot/
+gazebo/pixi.exe
+gazebo/.pixi/
+gazebo/.cache/
+
+# created by every run: network keys, logs, flight data, browser profile
+sitl/run*/
+sitl/launch.log
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
