@@ -272,6 +272,14 @@ def test_a_landing_drone_only_moves_aside_if_the_other_one_cannot_brake_any_more
     assert push[3.0] < 0.3 and push[8.0] > 0.6
 
 
+def test_a_drone_that_wants_to_brake_keeps_its_speed_if_somebody_follows_closely(keys):
+    a = drone(keys, x=-150.0, y=250.0)
+    a.fc.vx = 8.0
+    assert a.avoid(3.0, 0.0, 0.0, a.fc.z, T)[0] == 3.0               # nobody there: brake
+    meets(a, 9, -4.8, 0.2, 8.0)
+    assert a.avoid(3.0, 0.0, 0.0, a.fc.z, T)[0] > 6.5
+
+
 def test_a_fast_oncoming_drone_counts_more_than_ten_companions(keys):
     a = drone(keys, me=30, x=-150.0, y=250.0)
     a.fc.vx = 8.0
@@ -350,6 +358,20 @@ def test_the_timetable_of_a_formation_change_can_be_flown(keys):
         to = a.offsets()[:, :2] + (a.sw.x, a.sw.y)
         far = max(math.dist(was[i - 1], to[k]) for k, i in enumerate(a.sw.members))
         assert 6 * far / a.sw.dur ** 2 < 1.6 and 1.5 * far / a.sw.dur < 7.0      # strongest braking, highest speed
+
+
+def test_a_drone_far_behind_the_timetable_flies_past_the_others_not_through_them(keys):
+    a = leader(keys, alt=55.0)                                       # 20 drones, all of them in their places except this one
+    a.mode, a.sw.t0, a.sw.dur, a.t_shift, a.epoch_seen = ag.FORMATION, T, 10.0, T, (a.sw.term, a.sw.epoch)
+    ox, oy, _ = a.offsets()[a.sw.members.index(a.me)]
+    a.start_off = (ox - 40.0, oy, 55.0)
+    x, y, z = {}, {}, {}
+    for behind in (1.0, 20.0):
+        a.fc.x = a.sw.x + ox - 40.0 * (1 - 0.8 ** 2 * 1.4) - behind   # where the timetable wants it after 8 of 10 seconds, minus that
+        a.fc.y = a.sw.y + oy
+        _, x[behind], y[behind], z[behind], *_ = a.in_formation(T + 8.0)
+    assert z[1.0] == 55.0 and x[1.0] == pytest.approx(a.sw.x + ox - 40.0 * (1 - 0.8 ** 2 * 1.4))
+    assert abs(z[20.0] - 55.0) > 5.2                                  # clearly below or above the others
 
 
 def test_a_formation_whose_drones_are_all_away_for_a_battery_waits_for_them(keys):

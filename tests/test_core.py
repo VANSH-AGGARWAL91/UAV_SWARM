@@ -1,10 +1,11 @@
 """Algorithm tests: each one checks a property the swarm relies on, not an implementation detail."""
-import itertools, math, random
+import itertools, math, os, random
 import numpy as np
 import pytest
 from swarm.autonomy import formation, orca
 from swarm.autonomy.cbba import Cbba, SURVEY, INSPECT, RELAY
 from swarm.autonomy.planner import AirspaceMap, popup_task, popup_key, survey_tasks
+from swarm.sim import sensors, world
 from swarm.sim.scene import Scene
 from swarm.config import Config
 
@@ -155,6 +156,20 @@ def test_raycast_box_and_cylinder():
     r = s.raycast(0, 0, 10, np.cos(a), np.sin(a), 40)
     assert np.allclose(r[:2], [15, 13], atol=1e-6) and np.isinf(r[2])
     assert np.isinf(s.raycast(0, 0, 35, np.cos(a), np.sin(a), 40)).all()
+
+def test_the_referee_compares_positions_of_the_same_moment():
+    w = world.World.__new__(world.World)
+    w.n, w.cfg, w.scene, w.prev, w.falling, w.near_pairs, w.events = 3, CFG, Scene([], []), None, {}, {}, []
+    w.stats = {"min_sep": None, "min_sep_ever": None, "near": 0, "collisions": 0}
+    w.truth = sensors.Truth(f"swarm_test_{os.getpid()}", create=True)
+    try:
+        for t in (10.0, 10.1, 10.2):                                 # one behind the other at 8 m/s, 2.4 m apart
+            for i, ahead, late in ((1, 0.0, 0.0), (2, 2.4, 0.08)):   # the row of the one in front was written 80 ms ago
+                w.truth.a[i, :9] = 8.0 * (t - late) + ahead, 0.0, 30.0, 8.0, 0.0, 0.0, 0.0, t - late, 1.0
+            w.referee(t)
+        assert w.stats["min_sep_ever"] == pytest.approx(2.4) and w.stats["near"] == 0
+    finally:
+        w.truth.close()
 
 def test_line_of_sight():
     s = Scene([{"id": "b", "kind": "box", "x": 50, "y": 0, "w": 20, "d": 20, "rot": 30, "h": 30}])

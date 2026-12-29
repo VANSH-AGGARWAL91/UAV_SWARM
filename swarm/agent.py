@@ -882,7 +882,10 @@ class Agent:
         z = sz + (sw.z + oz - sz) * s
         self.hold = None
         yaw = sw.heading
-        if u >= 1.0 and (math.hypot(x - fc.x, y - fc.y) > 4.0 or abs(z - fc.z) > 4.0):      # the others are in place, I am not
+        late = math.hypot(x - fc.x, y - fc.y)
+        if u > 0.3 and late > 6.0 or u >= 1.0 and (late > 4.0 or abs(z - fc.z) > 4.0):
+            # the timetable keeps us apart, but I am far behind it: past the others now, not through the middle of them
+            x, y, z = rx + ox, ry + oy, sw.z + oz
             if self.map.is_blocked(x, y, z):
                 x, y = self.map.nearest_free(x, y, z)
             x, y, z, ff = self.past_the_others(now, x, y, z, z - 8.0 if z >= 22.0 else z + 8.0)
@@ -1012,7 +1015,7 @@ class Agent:
                 tau = s["tau"]
                 if self.mode == FORMATION == mode[j]:               # we fly by the same timetable
                     tau = s["formation_tau"]
-                elif share == 0.5 and self.mode in (RETURN, LANDING) and mode[j] == RETURN:     # near the pads the one in front goes first
+                elif share == 0.5 and self.mode in (RETURN, LANDING) and mode[j] == RETURN:     # on the way home the one in front goes first
                     first = 1 if self.mode == LANDING else orca.right_of_way(
                         float(dx[j]), float(dy[j]), *self.said, float(ux[j]), float(uy[j]))
                     close = max(-float(dx[j] * wx[j] + dy[j] * wy[j]) / max(float(d[j]), 0.1), 0.0)    # m/s
@@ -1032,7 +1035,8 @@ class Agent:
         if soft or hard:
             j = 0.12                                                # a little noise breaks perfect symmetry
             want = (vx + self.rng.uniform(-j, j), vy + self.rng.uniform(-j, j))
-            limit = min(self.f["max_speed"], max(4.0, math.hypot(vx, vy) + 1.0))   # whoever flees at full speed endangers the next one
+            # whoever flees at full speed endangers the next one; but if somebody follows, I must be able to keep my speed
+            limit = min(self.f["max_speed"], max(4.0, math.hypot(vx, vy) + 1.0, math.hypot(fc.vx, fc.vy)))
             nx, ny = orca.solve(hard, soft, want, limit)
             self.avoiding = math.hypot(nx - vx, ny - vy) > 1.2
             vx, vy = nx, ny

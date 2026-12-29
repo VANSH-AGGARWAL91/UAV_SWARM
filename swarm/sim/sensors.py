@@ -32,6 +32,11 @@ class Truth:
             self.a[:] = 0.0
             self.a[:, RADIO] = 1.0
 
+    def at(self, t: float) -> np.ndarray:
+        """All positions moved to the same moment. Every row was written a little earlier, each at its own time, and at
+        8 m/s a tenth of a second is 0.8 m."""
+        return self.a[:, :3] + self.a[:, VX:VZ + 1] * np.clip(t - self.a[:, STAMP], -0.1, 1.0)[:, None]
+
     def close(self) -> None:
         self.a = None
         self.shm.close()

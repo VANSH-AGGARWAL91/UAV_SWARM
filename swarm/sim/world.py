@@ -124,7 +124,7 @@ class World:
     # ---- referee -----------------------------------------------------------------------------
     def referee(self, t: float) -> None:
         a = self.truth.a[:self.n]
-        P = a[:, :3].copy()
+        P = self.truth.at(t)[:self.n]
         up = (a[:, tt.ARMED] > 0) & (P[:, 2] > 1.5) & (a[:, tt.DEAD] == 0)
         up[0] = False
         ids = np.nonzero(up)[0]
